@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "chaoskit"
+version = "0.2.0"
+description = "Nonlinear dynamics toolkit: maps, flows, embeddings, invariants, prediction, and a chaos-detection pipeline"
+requires-python = ">=3.9"
+dependencies = ["numpy>=1.24", "scipy>=1.10", "matplotlib>=3.7", "sympy>=1.12"]
+
+[project.optional-dependencies]
+test = ["pytest>=7.0"]
+
+[tool.setuptools]
+packages = ["chaoskit"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["slow: long-running numerical checks (deselect with -m \"not slow\")"]
