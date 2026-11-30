@@ -2,12 +2,14 @@
 
 `chaoskit` is a small Python toolkit for nonlinear dynamics and chaotic time-series analysis. It follows Liz Bradley's *Nonlinear Dynamics* course (SFI / Complexity Explorer), algorithms B1 to B21 and B25 of the course synthesis. Its one-call `analyze()` takes a single scalar series and answers: *is this low-dimensional chaos, and how much should I believe that?*
 
+Version 0.3 adds **"chance or chaos"** tools from David Feldman's SFI course *Dynamical Systems and Chaos*: given any measured series, is it periodic, deterministic chaos, noise, or a mixture, how sure is that, and how far ahead can it be predicted? See [Chance or chaos](#chance-or-chaos-v03).
+
 Version 0.2 adds **equation-level tools** drawn from the SFI course *A Visual Approach to Nonlinear Dynamics*: you type a model as strings (or pass a Python callable) and get its fixed points and their types, bifurcations and tipping points, delay-equation solutions and stability, heteroclinic-switching diagnostics, and stroboscopic bifurcation diagrams. See [Dynamics tools](#dynamics-tools-v02).
 
 ```
 pip install -r requirements.txt          # numpy, scipy, matplotlib, sympy (+ pytest for the tests)
-python -m pytest -q                       # 132 tests, ~100 s
-python -m pytest -q -m "not slow"         # skips 2 long numerical checks, ~85 s
+python -m pytest -q                       # 167 tests, ~2.5-3 min on a 2-core machine
+python -m pytest -q -m "not slow"         # skips 5 long numerical checks, ~20 s less
 ```
 
 Install as a package with `pip install -e .`, or just put the repository root on `PYTHONPATH`.
@@ -32,6 +34,11 @@ Install as a package with `pip install -e .`, or just put the repository root on
 | `continuation` | units 1–3 | `continue_equilibria` (pseudo-arclength; folds, transcritical, pitchfork, Hopf, hysteresis), `quasi_static_sweep`, `map_period_doubling`, `flow_period_doubling`, `plot_branches` |
 | `delay` | unit 3 | `solve_dde`, `DDESystem` (strings with `x(t - tau)`), `scalar_roots` (Lambert W), `characteristic_roots` (pseudospectral), `linear_delay_regime` |
 | `heteroclinic` | unit 4 | `analyze_dwell`, `find_saddles`, `dwell_episodes`, `predicted_dwell_ratio`, `integrate_log`, `may_leonard`, `plot_dwell` |
+| `series` | v0.3 input | `load_series` (CSV/TSV/`;`/whitespace/.npy/.npz, column selector, missing markers, dt from a time column), `prepare_series` (gaps), `detect_transient`, `cycle_convergence`, `stationarity_check` |
+| `complexity` | v0.3 | `permutation_entropy`, `statistical_complexity`, `forbidden_patterns`, `complexity_entropy_bounds`, `fit_return_map`, `generating_partition_1d`, `poly_jacobian_lyapunov`, `symbolize`, `block_entropies`, `entropy_rate`, `lz76_complexity`, `lz_entropy_rate`, `zlib_entropy_rate`, `randomness_profile` |
+| `predictability` | v0.3 | `horizon_from_lambda`, `precision_gain`, `empirical_horizon`, `twin_horizon`, `lyapunov_spectrum_map`, `map_lyapunov` |
+| `feigenbaum` | v0.3 | `estimate_deltas` (error propagation + covariance + Monte Carlo), `combine` (weighted mean, χ², Birge ratio, tension), `map_thresholds` |
+| `chance` | v0.3 | `chance_or_chaos` (verdict + confidence + evidence + predictability), `determinism_test`, `loo_nrmse`, `harmonic_fit`, `exact_period` |
 | `driven` | units 2, 4 | `stroboscopic`, `bifurcation_sweep` (vectorised over the parameter grid), `detect_period`, `peak_return_map`, `limit_cycle_period`, `pendulum_system` |
 
 Conventions:
@@ -354,6 +361,120 @@ The tests pin the **corrected** values:
   - Each parameter value starts from the same initial condition. That is the course's convention, and the attractor found depends on it (the course's own caveat). For example, below γ ≈ 1.032 the pendulum lands on a different attractor.
   - Period detection near a bifurcation can report "no period" because of slow transients.
 - **Van der Pol** period matches 1.614 μ only asymptotically: 18% high at μ = 10, 4% at μ = 30 and 1% at μ = 100. The corrected formula is within 0.3% from μ = 30 up.
+
+## Chance or chaos (v0.3)
+
+One call answers Feldman's question from the Butterfly Effect and Randomness units: *is this irregular record the product of chance, of a deterministic rule, or of both, and how predictable is it?* Built from his course *Dynamical Systems and Chaos* (SFI / Complexity Explorer, notes in `pl5/notes_A.md`, `notes_B.md`), reusing the v0.1 embedding, Kantz λ, correlation dimension, k-NN predictor and surrogate code.
+
+```python
+from chaoskit import chance_or_chaos
+from chaoskit.series import load_series
+x, name = load_series("SN_m_tot_V2.0.csv", column=3, missing=[-1])      # SILSO sunspots, ';' separated, -1 = missing
+res = chance_or_chaos(x, dt=1/12, unit="years", name="sunspots", out_dir="out/")
+print(res["text"])
+res["verdict"], res["confidence"], res["evidence"], res["predictability"]
+```
+
+```
+python -m chaoskit chance data.csv --column x --dt 0.01 --unit s --out results/ --json results/r.json
+python -m chaoskit chance SN_m_tot_V2.0.csv --column 3 --missing -1 --dt 0.0833333 --unit years
+python -m chaoskit chance lynx.csv --column value --unit years --transform log10
+python -m chaoskit complexity series.csv --column x --generating           # PE, C, forbidden patterns, block/LZ/zlib rates
+python -m chaoskit horizon --lambda 1 --bits --delta0 1e-7 --tolerance 0.1   # 19.93 steps; table of ln(k)/lambda
+python -m chaoskit horizon series.csv --dt 0.01 --unit s                    # Kantz lambda + empirical k-NN horizon
+python -m chaoskit feigenbaum --points 3,3.4494897,3.5440904,3.5644073 --sigmas 1e-4 --mc 20000
+python -m chaoskit feigenbaum --measurements 4.3:0.8,3.5:1.5,4.4:0.1,4.5:0.6,4.3:0.1
+python -m chaoskit feigenbaum --map "x' = r*x**2*(1-x)" --range 5:6 --x0 0.72
+```
+
+**Inputs.** CSV, TSV, `;`-separated (SILSO), whitespace text, `.npy`, `.npz`; with or without a header. `--column` takes a name or a 0-based index; by default the first numeric column that is not a time/index column. Empty cells, `NA`, `NaN`, `-`, `?` and any `--missing` value become gaps. Gaps up to `max(3, 0.5% of N)` samples are linearly interpolated; a longer gap is never bridged — the longest clean stretch is kept and the report says so. `--time-column` sets `dt` from the median spacing (warns if irregular); `--dt` overrides it. `--transform log|log10|sqrt|diff|detrend`. Series longer than 20,000 samples are cut to their last 20,000 for the heavy steps. Everything is printed as text and written in full to `--json`.
+
+### Pipeline and verdicts
+
+1. **Gaps → transient → drift.** The transient is found by asking, for each early delay vector, whether it is already on the set the second half of the record visits (threshold calibrated by querying one half of that set against the other, so sparse strands of a flow are not mistaken for "off-attractor"). It is trimmed and reported; > 10% of N (or > 100 samples) raises a *long transient* warning. A linear trend explaining > 50% of the variance, or a 3× change in variance across quarters, raises a non-stationarity warning.
+2. **Periodicity.** Exact repetition x(n+p) = x(n) (relative mismatch < 1e-3), and the variance share R² of the best fixed-frequency harmonic fit. **Critical slowing down:** the cycle mismatch |x(n+p) − x(n)| is fitted for geometric decay in its linear regime; if a "period 4" record has a period-2 mismatch that is still shrinking, the report says *it looks period 4 but is period 2 with a long transient*, gives the multiplier and how many samples to skip.
+3. **Embedding** with the existing `choose_tau` / `choose_m`. For map-like data (τ = 1) a polynomial return map in 1–3 lags is fitted with held-out R²; its Jacobian gives λ (and the full spectrum) directly. R² > 0.9999 = "exact map"; 0.8–0.9999 = "noisy map model" (λ of the deterministic skeleton, flagged as an estimate).
+4. **Randomness/structure** (`complexity`): permutation entropy and Jensen–Shannon statistical complexity (order d with 5·d! < N, delay τ), forbidden ordinal patterns, block-entropy rate on the generating partition (critical point of the fitted 1-D map) or a median split (flagged non-generating), LZ76 and zlib rates.
+5. **Determinism test** (`determinism_test`): in-sample k-NN forecast error at lead τ (all points as queries, temporal neighbours within m·τ excluded — much lower variance than one held-out block, which matters for short records) vs 19 **shuffled** surrogates (any temporal structure?) and 19 **IAAFT** surrogates (anything a linear Gaussian process with the same spectrum and histogram cannot do?). One-sided rank p-values; "passed" needs rank 0 and z ≥ 2. The IAAFT ensemble also gives the null distribution of forbidden ordinal patterns (an excess needs rank 0 and z ≥ 3).
+6. **λ and D2**: the existing Kantz λ1 (three neighbourhood sizes; must be positive and consistent) and correlation dimension at m … m+2.
+7. **Verdict** (decision tree, in this order): `periodic` (exact or harmonic R² ≥ 0.97) · `periodic+noise` / `chaos+periodic` (R² ≥ 0.5; tests run on the residual) · `white noise` (fails the shuffle test) · `linear noise` (passes shuffle, fails IAAFT, no forbidden-pattern excess — red/coloured noise) · `nonlinear, not chaotic` (nonlinear structure but no positive λ) · `chaos` / `chaos+noise` (nonlinear determinism **and** λ > 0; noise if the map model is noisy, FNN plateaus, or the forecast error is > 0.3 of the spread). A dominant spectral cycle (> 30% of the power within ±25% of the peak period) is named in the label.
+8. **Confidence** = weighted share of the evidence items that point at the verdict (3 = surrogate tests, exact repetition; 2 = λ; 1 = forbidden patterns, D2, periodic share; 0.5 = PE), capped at 1 − 1/(n_surrogates + 1) for surrogate-based verdicts (0.95 with 19), minus 0.15–0.3 for N < 1000 / < 300, 0.1 for a long transient, 0.1 for non-stationarity. Every item is listed with `[+]` (supports) or `[-]` (against).
+9. **Predictability** (`predictability`): T = ln(Δ/δ₀)/λ in the series' time unit; the table of what k× better measurement buys, ln(k)/λ; the empirical k-NN horizon (lead time at which out-of-sample NRMSE reaches 0.5) and error-growth rate. δ₀ = `precision=` if given, else the quantisation step of the data if it is on a grid, else 1% of the spread (said so in the report); Δ defaults to half the spread. For `periodic+noise` the report gives the long-range error floor √(1 − R²).
+
+### Validation (course test cases, `tests/test_chance.py`, `tests/test_complexity_feigenbaum.py`)
+
+| Check | Course / expected | Measured |
+|---|---|---|
+| r = 4 symbols, x0 = 0.613 (vid 52) | R R L R R | R R L R R |
+| r = 4, L/R on the generating cut 0.5 (vid 53) | every length-k block 2⁻ᵏ ("as random as a coin") | k = 1…5 within sampling error (10⁵ iterates); cut found at 0.50006 from data |
+| r = 4 entropy rate / λ (vids 53, 57) | 1 bit / 1 bit (= ln 2) | block h = 0.990–1.000, LZ76 1.02, zlib/shuffled 1.000; λ from fitted map 1.0001 bits; Pesin check agrees |
+| r = 4, non-generating cut at 0.4 (vid 52) | not generating | h drops to 0.87 bits < λ |
+| r = 2.4 (vid 57) | x* = 0.58333, λ = log₂0.4 = −1.32 bits | x* = 7/12; λ from the data's convergence −1.322 bits; from the map −1.3219 |
+| Hénon a = 1.4, b = 0.3 (vid 98) | λ₁ ≈ 0.418 | QR on the map 0.4203; 2-lag polynomial fitted to the x series 0.4185 (λ₁ + λ₂ = ln 0.3); Kantz 0.423 |
+| Hénon twins (0.2,0.2) vs (0.21,0.21) / (0.2001,0.2001), split > 0.5 | n = 12 / 26 | 12 / 26 |
+| Hénon, 100× better precision | ln(100)/λ = 10.99 steps | 2,000 seeds: +11.10 (10⁻² → 10⁻⁴), +10.92 (10⁻⁴ → 10⁻⁶) |
+| Logistic r = 4 twins 0.2 vs 0.21 / 0.2000001 (vid 47) | split at n = 4 / 20 | 4 / 20; formula ln(0.1/10⁻⁷)/ln 2 = 19.93 |
+| Lorenz, 10⁻¹ → 10⁻⁸ (vid 48) | ln(10⁷)/0.906 = 17.8 time units | 17.79 |
+| Feigenbaum from 3, 3.4494897, 3.5440904, 3.5644073 (vid 79) | 4.751, 4.656 | 4.7514, 4.6563 (± 0.008, ± 0.036 for σ = 10⁻⁴ per point; correlation −0.6) |
+| Cubic map r x²(1−x) (vid 80) | onsets 16/3, 5.76365; δ₁ = 4.419 (quiz δ₂ = 4.618, unverified in the notes) | 5.33333333, 5.76364761, 5.86102476, 5.88210965, 5.88663602; δ = **4.4190, 4.6183**, 4.6582 |
+| Experimental δ 4.3±0.8, 3.5±1.5, 4.4±0.1, 4.5±0.6, 4.3±0.1 (vid 83) | "consistent with 4.669" | weighted mean **4.350 ± 0.070**, χ²/dof = 0.22 (mutually consistent), **4.6σ below 4.669**; the two precise points alone are −2.7σ and −3.7σ |
+| Logistic r = 3.44568 from 0.5 (vid 74) | looks period 4 after 100 steps; really period 2 {0.44085, 0.84937}, multiplier −0.98135 | period 2 {0.44085, 0.84937}, multiplier 0.9813, "LONG TRANSIENT … looks period 4" warning, also on the app's window x[100:300] |
+
+Classification (5,000 samples unless stated; 19 + 19 surrogates; ~2 s each, Lorenz ~5 s):
+
+| Series | Verdict | Confidence | Key evidence |
+|---|---|---|---|
+| logistic r = 4 | chaos | 0.95 | IAAFT z = 131; 645/720 forbidden patterns (surrogates 0–2); λ = 1.000 bit |
+| logistic r = 3.5 | periodic (period 4) | 0.99 | exact repetition to 1e−10 |
+| white noise | white noise | 0.95 | fails the shuffle test (p = 1.0); PE 0.99; D2 tracks m (3.9, 4.8, 5.7) |
+| AR(1), φ = 0.9 (the classic false positive) | linear noise | 0.95 | passes shuffle (z = 59), fails IAAFT (z = −0.7); forbidden 41 vs surrogates 36–62; noisy linear map model λ = −0.103 ≈ ln 0.9 |
+| AR(2) damped oscillator (period 130) | linear noise, dominant cycle | 0.95 | forbidden 570 vs surrogates 505–569: rank 0 but z < 3, so no false "nonlinear" call |
+| Lorenz x (10,000, dt = 0.01) | chaos | 0.95 | IAAFT z = 47; 529/720 forbidden (surrogates 110–172); λ₁ = 0.98 per time unit; D2 1.96, 1.98, 2.00 |
+| sine + 30% noise | periodic + noise | 0.95 | harmonic R² = 0.85; residual white |
+| Hénon x | chaos | 0.95 | IAAFT z = 100; 662/720 forbidden (surrogates 5–15); exact 2-lag map, λ = 0.415; D2 1.16–1.22 |
+| logistic r = 4 + 5% noise | chaos + noise | 0.92 | noisy map model (R² 0.90), skeleton λ = 0.56 (true 0.69) |
+
+### Real data: sunspots and lynx (honest verdicts)
+
+- **Monthly sunspot number, SILSO V2.0, Jan 1749 – Oct 2026 (N = 3,334, downloaded from https://www.sidc.be/SILSO/INFO/snmtotcsv.php):** **nonlinear, not chaotic — a noisy nonlinear oscillator with a dominant ~11-year cycle** (confidence 0.95). The k-NN forecast 2.7 years ahead beats all 19 IAAFT surrogates (NRMSE 0.846 vs 0.923 ± 0.022, z = 3.5) and 31 of 120 ordinal patterns never occur at a lag of 32 months (IAAFT surrogates: 0–4) — the cycle's fast rise and slow decay is a time asymmetry no linear Gaussian process makes. But there is no evidence of low-dimensional chaos: Kantz finds no linear stretching region at any ε, D2 does not saturate (3.5 at m = 4, no scaling region beyond), and the fixed-frequency harmonic fit explains only 25% of the variance because the period wanders (63% of the power lies within ±25% of 11 years). Empirical horizon: k-NN error reaches half the spread after ~6 months. **Yearly** sunspots (N = 326, https://www.sidc.be/SILSO/INFO/snytotcsv.php) give the same verdict (IAAFT z = 9.5) with confidence 0.75; the noisy 3-lag map model has a *negative* skeleton λ (−0.05 per year), i.e. a damped/limit-cycle skeleton kept going by noise, not chaos. This agrees with the long line of work that finds sunspots nonlinear but not convincingly low-dimensionally chaotic.
+- **Canadian lynx 1821–1934 (log10, N = 114, Rdatasets copy):** periodic + noise (9.6-year cycle, 65% of the variance), confidence 0.65. With 114 points the tests have little power (no Kantz λ or D2 below 500 samples), so the well-known nonlinearity of the lynx cycle (Tong's threshold models) is **not detected** here: a miss from short data, not evidence of linearity.
+
+Reports and plots: `examples/demo_chance.py`; the course figure is `/workspace/work/pl5/demo/chance_or_chaos_demo.png` (complexity–entropy plane coloured by verdict; horizon vs measurement precision with two-orbit experiments; measured δ vs 4.669).
+
+### Why each tool is worth having
+
+- **`series.load_series` / `prepare_series`** — real files have headers or not, odd delimiters, time columns and sentinel values (SILSO's −1); interpolating a long gap would invent dynamics, so it isn't done.
+- **`detect_transient` + `cycle_convergence`** — a transient is the commonest way to fool every later statistic; near a bifurcation it lasts hundreds of steps (Feldman's r = 3.44568 "period 4" is period 2), and the multiplier tells you how much more to skip.
+- **Permutation entropy / statistical complexity** — robust to monotone distortions and outliers, fast for any N; the C–H plane separates chaos (upper curve) from noise (lower right) at a glance.
+- **Forbidden patterns vs IAAFT** — a deterministic map *cannot* produce some orderings; compared with surrogates it detects nonlinearity/time asymmetry even when forecasts barely improve (sunspots).
+- **Generating partition + block entropies** — the only way the symbolic entropy rate equals the KS entropy; checking h = λ (Pesin) is an independent test of a λ estimate; a wrong cut (0.4) visibly loses entropy.
+- **LZ76 / zlib rates** — model-free compressibility ("randomness = incompressibility", vid 54); the shuffled-copy ratio cancels compressor overhead and the histogram.
+- **Determinism test vs shuffle and IAAFT** — the two nulls split "no structure" from "linear structure" from "nonlinear structure": this is what stops red noise (positive-looking Kantz slopes) being called chaos.
+- **Map-model λ** — for clean map data it gives λ to 3 decimals (r = 4: 1.0001 bits; Hénon 0.4185) where Kantz gives ±0.01–0.03, plus the whole spectrum.
+- **Classifier with evidence** — one verdict, but every test that went into it, which way it pointed, and why; confidence is honest about the p = 0.05 floor of 19 surrogates.
+- **Horizon / precision table** — turns λ into the decision-relevant number: how far ahead, in days or years, and what a 10× better instrument buys (only ln 10/λ).
+- **Feigenbaum with errors** — δ from measured onsets is a ratio of small differences; error propagation (validated by Monte Carlo), the covariance of consecutive ratios and a weighted mean with tension make "consistent with universality" a number, not an impression.
+
+### Discrepancies vs the course and the notes
+
+- **"Consistent with 4.669" (vid 83):** the five experimental values are consistent *with each other* (χ²/dof = 0.22) but their weighted mean 4.350 ± 0.070 is **4.6σ below** 4.669. The notes attributed this to small-n bias; the cubic-map numbers show that bias can go either way (logistic δ₁ = 4.75 *above*, cubic δ₁ = 4.42 *below* 4.669), so finite-n effects of a non-logistic shape can explain low values, but "within experimental error" is not true as stated.
+- **Cubic-map δ₂ = 4.618** (quiz value, marked unverified in the notes) is confirmed: 4.6183; δ₃ = 4.6582.
+- **"No statistical test could distinguish the r = 4 symbols from a coin" (vids 53, 59):** true for the L/R block statistics on the generating cut (and the tests confirm it), but the real-valued orbit is trivially distinguishable: 645 of 720 order-6 ordinal patterns never occur, which no coin-driven sequence does. The coin equivalence is a property of the partition, not of the data.
+- **"Work a million times as hard for 5× better" (vid 47):** 0.01 → 10⁻⁷ is 10⁵, and `precision_gain` gives 16.6 extra steps for 10⁵ (19.9 for 10⁶).
+- **Hénon "1,000× better precision doubles the horizon" (vid 98):** the change was 100×; it buys ln(100)/λ = 11.0 steps, matching the 12 → 26 split the twins show.
+
+### Misses and limits
+
+- **Kaplan–Glass** direction-vector determinism test is not implemented; the nonlinear-prediction test against two surrogate families is used instead.
+- **Generating partitions** only for 1-D maps (critical points of a fitted return map). Hénon, higher-dimensional maps and flows get a median split, so their entropy rates are lower bounds; Pesin is checked only for 1-D maps.
+- **Noisy map λ is biased low** (5% noise on r = 4: 0.56 vs 0.693, errors-in-variables); Kantz often finds no clean region on such data. Reported as an estimate.
+- **Quasi-periodicity** (two incommensurate frequencies) is not a separate class; it lands in `nonlinear, not chaotic` or `periodic+noise`. The periodic component is fixed-frequency, so cycles whose period wanders (sunspots) are not counted as periodic.
+- **Confidence is a heuristic score**, not a calibrated probability. Each surrogate test has a 5% false-positive rate: in the demo figure's seed the sine+noise residual "beat" its shuffled surrogates by chance (z = 2.6) and the confidence dropped to 0.57, while the verdict stayed right. More surrogates (`--surrogates 39`) sharpen p.
+- **Short records** (< 500): no Kantz λ or D2; < 100: no surrogate tests. Lynx (114 points) is underpowered.
+- **The transient detector** assumes the second half of the record is on the attractor; drift throughout is flagged, not removed (use `--transform detrend|diff`).
+- **The empirical horizon** uses direct k-NN analogues and is conservative; a better model would extend it.
+- **SILSO decimal-year column** is rounded to 3 decimals (median spacing 0.084), so pass `--dt 0.0833333` rather than `--time-column 2`.
+- LZ76 is quadratic in the worst case; the profile uses at most the last 20,000 symbols.
 
 ## Validation (tests/)
 

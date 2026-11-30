@@ -9,6 +9,10 @@
   driven        stroboscopic map / bifurcation sweep of a forced system
   returnmap     successive-maxima return map (Lorenz map)
   cycle         period of an attracting oscillation
+  chance        chance or chaos: periodic / chaos / noise / mixture verdict + predictability (v0.3)
+  complexity    permutation entropy, complexity, forbidden patterns, block/LZ/zlib entropy rates
+  horizon       prediction horizon ln(tol/delta0)/lambda and what k-fold better precision buys
+  feigenbaum    Feigenbaum delta from bifurcation points / a map / measured values, with tension
 """
 from __future__ import annotations
 
@@ -78,8 +82,12 @@ def main(argv=None):
     a.add_argument("--surrogate-kind", default="iaaft", choices=["iaaft", "phase", "aaft", "shuffle"])
     a.add_argument("--seed", type=int, default=0)
     from .cli_dynamics import add_parsers, run
+    from . import cli_chance
     add_parsers(sub)
+    cli_chance.add_parsers(sub)
     args = ap.parse_args(argv)
+    if args.cmd in cli_chance.COMMANDS:
+        return cli_chance.run(args)
     if args.cmd != "analyze":
         return run(args)
 
